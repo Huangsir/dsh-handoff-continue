@@ -1,6 +1,6 @@
 {
   "name": "handoff-continue",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Continue a DeepSeek Harness task in a fresh session using a Markdown handoff.",
   "type": "module",
   "engines": { "dsh": "^0.3.0-rc.2" },
