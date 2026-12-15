@@ -107,6 +107,14 @@ test('未指定重点时指令仍包含最低模板与仓库核实要求', async
   assert.match(instruction, /不要猜测交接文件保存位置/)
 })
 
+test('指令由独立 prompt 文件生成，并附加动态内容和提交要求', () => {
+  const instruction = buildInstruction(METADATA, '继续实现')
+  assert.doesNotMatch(instruction, /\[(?:插件核实的事实|用户指定的下一会话重点|交接文档模板|提交工具名)\]/)
+  assert.match(instruction, /在本请求中只调用一次工具 handoff_continue_submit/)
+  assert.equal(instruction.startsWith('Write a handoff document summarising the current conversation'), true)
+  assert.equal(instruction.includes(HANDOFF_TEMPLATE), true)
+})
+
 test('提交工具的参数可以来自多个 tool-call-delta 和 block-end', async () => {
   const args = JSON.stringify({ markdown: MARKDOWN })
   const chunks = [

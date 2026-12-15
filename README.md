@@ -21,6 +21,12 @@
 
 命令复用 `/compact` 的忙时语义：源会话正在执行轮次或已有维护任务时直接拒绝开始，不额外检查排队输入。同一源会话同时只允许一笔交接。
 
+## 交接指令来源
+
+[HANDOFF_PROMPT.md](HANDOFF_PROMPT.md) 直接使用 Matt Pocock 的 [handoff skill](https://github.com/mattpocock/skills) 正文，没有改写。插件不依赖该 skill，运行时也不会调用它。
+
+生成时，插件在原文后面附加已核实的会话事实、用户指定的下一会话重点、最低章节模板和提交工具要求。这些由插件补充的内容不在 Matt 的原 skill 中；最低章节模板见 [HANDOFF_TEMPLATE.md](HANDOFF_TEMPLATE.md)。
+
 ## 补充消息
 
 从交接开始生成到源会话归档前，在源会话排队的用户消息会被收集并传达到新会话。收集时先读取当时已排队的 `nextStep` 和 `nextTurn`，再监听之后插入的消息；只转发 `source.kind` 为 `user` 的文字块，保留原话和顺序，并按消息 ID 去重。图片、非用户来源的消息和内部提醒不会复制。每条补充消息作为独立用户消息追加在交接首条消息之后。
@@ -46,7 +52,19 @@
 
 ## 安装
 
-在 DSH 的插件管理中添加本目录作为本地插件，并在需要的 `web` 或 `desktop` profile 中启用。启用后重新加载客户端。插件不打包 `@deepseek-ai/*`，运行时使用 DSH 提供的服务。
+用 `dsh plugin` 把插件加入指定 profile：
+
+```sh
+dsh plugin --profile web add github:Huangsir/dsh-handoff-continue
+```
+
+使用 Desktop 时把 `web` 换成 `desktop`。也可以安装本地 checkout：
+
+```sh
+dsh plugin --profile web add /absolute/path/to/handoff-continue
+```
+
+需要固定版本时，在 GitHub 规格后加标签（例如 `#v0.1.1`）。安装后重启对应的 DSH profile；插件不打包 `@deepseek-ai/*`，运行时使用 DSH 提供的服务。
 
 ## 开发与测试
 

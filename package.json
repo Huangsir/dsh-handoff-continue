@@ -1,6 +1,6 @@
 {
   "name": "handoff-continue",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Continue a DeepSeek Harness task in a fresh session using a Markdown handoff.",
   "type": "module",
   "engines": { "dsh": "^0.3.0-rc.2" },
@@ -13,7 +13,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "generate.js", "document.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "files": ["index.js", "generate.js", "document.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "HANDOFF_PROMPT.md", "HANDOFF_TEMPLATE.md"],
   "scripts": { "test": "node --test tests/*.test.js" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

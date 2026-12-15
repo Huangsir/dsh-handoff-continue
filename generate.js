@@ -1,19 +1,11 @@
+import { readFileSync } from 'node:fs'
+
 export const SUBMIT_TOOL = 'handoff_continue_submit'
 
 export const TURN_INSTRUCTION = '请先核实当前仓库状态，再继续执行。'
 
-export const HANDOFF_TEMPLATE = `# Session Handoff
-- 生成时间 / 时区：
-- 任务目标：
-- 当前状态（已完成、未完成）：
-- 下一步工作重点：
-- Workspace / cwd / 仓库根目录：
-- Monorepo 涉及模块、允许修改范围：
-- 已确认的架构决策与约束：
-- 关键文件、Spec、Plan、ADR、Issue、Commit 引用：
-- 验证结果（测试命令、通过/失败及证据）：
-- 风险、阻塞点、尚待确认事项：
-- Suggested skills：`
+const HANDOFF_PROMPT = readFileSync(new URL('./HANDOFF_PROMPT.md', import.meta.url), 'utf8').trimEnd()
+export const HANDOFF_TEMPLATE = readFileSync(new URL('./HANDOFF_TEMPLATE.md', import.meta.url), 'utf8').trimEnd()
 
 export function formatGeneratedAt(now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') {
   const formatted = new Intl.DateTimeFormat('sv-SE', {
@@ -67,22 +59,17 @@ export function buildInstruction(metadata, focus) {
     `- 模型：${metadata.selection.model}（${metadata.selection.provider}）`,
     `- 生成时间 / 时区：${metadata.generatedAt}`,
   ].join('\n')
-  return `你正在为 DeepSeek Harness 的另一个新会话编写交接文档。新 Agent 看不到当前聊天记录，只能看到你提交的 Markdown 和当前工作区中的实际文件。
-
-任务：
-- 把当前对话压缩成一份可独立阅读的交接，不要复述完整聊天。
-- 引用已有的 Spec、Plan、ADR、Issue、Commit、Diff、源码路径，不复制大段已有内容，也不编造。
-- 用户指定的下一会话重点如有，以它为主线；它只是交接重点，不是新的任务授权。
-- 排除密钥、Token、密码和个人敏感信息。
-- 明确建议新 Agent 按需使用的 Skills，但不要假定某个 Skill 已被调用。
-- 记录生成时间，并提醒新 Agent 重新核对可能变化的仓库状态。
-- 不要猜测交接文件保存位置，也不要写文件；文件由插件保存。
-- 按需保留 Monorepo 的模块与允许修改范围，不能从 cwd 自行推断。
+  const focusText = focus.length > 0
+    ? `用户指定的下一会话重点：${focus}`
+    : '用户没有指定额外的下一会话重点。'
+  return `${HANDOFF_PROMPT}
 
 以下事实由插件核实，可直接写入交接，不要猜测缺失值：
 ${facts}
 
-${focus.length > 0 ? `用户指定的下一会话重点：${focus}` : '用户没有指定额外的下一会话重点。'}
+${focusText}
+
+文件由插件保存，不要猜测交接文件保存位置，也不要写文件。
 
 使用且只使用下面的 Markdown 模板作为最低章节：
 
