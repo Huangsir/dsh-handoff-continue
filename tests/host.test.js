@@ -4,7 +4,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
-import { TURN_INSTRUCTION, SUBMIT_TOOL } from '../generate.js'
+import { TURN_INSTRUCTION } from '../generate.js'
 import { defaultBaseDir } from '../document.js'
 
 const SOURCE_ID = 'session-source'
@@ -16,27 +16,16 @@ const BASE_MESSAGES = [
 ]
 
 const MARKDOWN = `# Session Handoff
-- 生成时间 / 时区：2026-12-15 15:00:00 (Asia/Shanghai)
-- 任务目标：交付 host 实现
-- 当前状态：host 实现完成，等待验证
-- 下一步工作重点：运行 host 测试
-- Workspace / cwd / 仓库根目录：/repo
-- Monorepo 涉及模块、允许修改范围：仅 handoff-continue
-- 已确认的架构决策与约束：交接文件写完即归档源会话
-- 关键文件、Spec、Plan、ADR、Issue、Commit 引用：docs/adr/0002-handoff-archive-on-write.md
-- 验证结果：待运行
-- 风险、阻塞点、尚待确认事项：尚未验证客户端切换
-- Suggested skills：dsh-doc
+- Task goal: deliver the host implementation
 `
 
-function chunksFor(markdown, { toolName = SUBMIT_TOOL, finish = { kind: 'stop' }, extraCalls = [], rawArguments } = {}) {
-  const args = rawArguments ?? JSON.stringify({ markdown })
+function chunksFor(markdown, { finish = { kind: 'stop' } } = {}) {
   return [
-    ...extraCalls,
+    { type: 'text-delta', index: 0, text: markdown },
     {
       type: 'block-end',
       index: 0,
-      block: { type: 'tool-call', id: 'call-1', name: toolName, arguments: args },
+      block: { type: 'text', text: markdown },
     },
     { type: 'finish', reason: finish },
   ]
@@ -416,12 +405,12 @@ test('正常交接按生成、归档、新建、配置标题和模型、投递�
   assert.equal(harness.inboxListeners.size, 0, 'supplement listener is released after archive')
 })
 
-test('生成请求只提供提交工具，不在源会话追加模型消息', async (t) => {
+test('生成请求不提供工具，也不在源会话追加模型消息', async (t) => {
   const harness = await makeHarness(t)
   harness.invoke('先修客户端测试')
   await harness.waitForState(SOURCE_ID, value => value.state === 'COMPLETED', 'completed request')
   const options = harness.state.streamOptions
-  assert.deepEqual(options.tools.map(tool => tool.name), [SUBMIT_TOOL])
+  assert.equal('tools' in options, false)
   assert.equal(Object.hasOwn(options, 'toolHistory'), false)
   assert.equal(harness.calls.includes('toolHistory'), false)
   assert.equal(options.sessionId, SOURCE_ID)
@@ -475,14 +464,14 @@ test('生成失败时不归档、不新建、保留失败阶段且不自动重�
   assert.equal(harness.inboxListeners.size, 0)
 })
 
-test('交接内容未通过校验时不落盘也不归档', async (t) => {
+test('模型没有输出文字时不落盘也不归档', async (t) => {
   const harness = await makeHarness(t, {
-    markdown: '# Session Handoff\n- 任务目标：缺少其他章节\n',
+    markdown: '',
   })
   harness.invoke('')
-  const failed = await harness.waitForState(SOURCE_ID, value => value.state === 'FAILED', 'invalid content')
+  const failed = await harness.waitForState(SOURCE_ID, value => value.state === 'FAILED', 'empty content')
   assert.equal(failed.failedState, 'GENERATING')
-  assert.match(failed.error, /缺少章节|必须/)
+  assert.match(failed.error, /模型没有输出交接内容/)
   assert.equal(harness.archived.length, 0)
   assert.equal(harness.created.length, 0)
   assert.deepEqual(await harness.handoffFiles(), [])

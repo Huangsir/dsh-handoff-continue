@@ -1,11 +1,8 @@
 import { readFileSync } from 'node:fs'
 
-export const SUBMIT_TOOL = 'handoff_continue_submit'
-
 export const TURN_INSTRUCTION = '请先核实当前仓库状态，再继续执行。'
 
 const HANDOFF_PROMPT = readFileSync(new URL('./HANDOFF_PROMPT.md', import.meta.url), 'utf8').trimEnd()
-export const HANDOFF_TEMPLATE = readFileSync(new URL('./HANDOFF_TEMPLATE.md', import.meta.url), 'utf8').trimEnd()
 
 export function formatGeneratedAt(now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') {
   const formatted = new Intl.DateTimeFormat('sv-SE', {
@@ -71,32 +68,7 @@ ${focusText}
 
 文件由插件保存，不要猜测交接文件保存位置，也不要写文件。
 
-使用且只使用下面的 Markdown 模板作为最低章节：
-
-${HANDOFF_TEMPLATE}
-
-提交要求：
-- 在本请求中只调用一次工具 ${SUBMIT_TOOL}，把完整 Markdown 放入 markdown 参数。
-- 不要把 Markdown 作为普通回复文本提交，也不要调用其他工具。
-- 提交的 Markdown 必须保留上面的最低章节，并以 # Session Handoff 开头。`
-}
-
-function submitTool() {
-  return {
-    name: SUBMIT_TOOL,
-    description: '提交完整、可独立阅读的会话交接 Markdown。',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        markdown: {
-          type: 'string',
-          description: '完整 Markdown，必须以 # Session Handoff 开头。',
-        },
-      },
-      required: ['markdown'],
-    },
-  }
+输出要求：把完整 Markdown 直接作为回复文本输出，不要输出 Markdown 以外的说明。`
 }
 
 function requestMessages(session, instruction) {
@@ -116,7 +88,7 @@ function failureText(reason) {
 }
 
 /**
- * Ask the source conversation's current model for one submitted handoff.
+ * Ask the source conversation's current model for the handoff Markdown as plain reply text.
  * This runs under the caller's maintenance task and performs no model retry.
  */
 export async function generateHandoff({ ctx, agent, metadata, focus, signal }) {
@@ -125,31 +97,22 @@ export async function generateHandoff({ ctx, agent, metadata, focus, signal }) {
   const options = {
     ...selection,
     messages: requestMessages(agent.session, instruction),
-    tools: [submitTool()],
     sessionId: agent.session.id,
     signal,
   }
-  const calls = new Map()
+  const texts = new Map()
   let finish
   for await (const chunk of ctx.llm.stream(options)) {
     if (chunk.type === 'finish') {
       finish = chunk.reason
       continue
     }
-    if (chunk.type === 'tool-call-delta') {
-      const current = calls.get(chunk.index) ?? { id: chunk.id, name: chunk.name ?? '', arguments: '' }
-      current.id = current.id ?? chunk.id
-      if (chunk.name) current.name = chunk.name
-      current.arguments += chunk.argumentsDelta
-      calls.set(chunk.index, current)
+    if (chunk.type === 'text-delta') {
+      texts.set(chunk.index, (texts.get(chunk.index) ?? '') + chunk.text)
       continue
     }
-    if (chunk.type === 'block-end' && chunk.block?.type === 'tool-call') {
-      calls.set(chunk.index, {
-        id: chunk.block.id,
-        name: chunk.block.name,
-        arguments: chunk.block.arguments,
-      })
+    if (chunk.type === 'block-end' && chunk.block?.type === 'text') {
+      texts.set(chunk.index, chunk.block.text)
     }
   }
   signal.throwIfAborted()
@@ -162,21 +125,9 @@ export async function generateHandoff({ ctx, agent, metadata, focus, signal }) {
   if (finish.kind === 'error' || finish.kind === 'aborted') {
     throw new Error(failureText(finish))
   }
-  if (calls.size !== 1) {
-    throw new Error('模型没有唯一调用交接提交工具')
+  const markdown = [...texts.values()].join('')
+  if (markdown.trim().length === 0) {
+    throw new Error('模型没有输出交接内容')
   }
-  const call = [...calls.values()][0]
-  if (call.name !== SUBMIT_TOOL) {
-    throw new Error(`模型调用了不允许的工具：${call.name || '未命名工具'}`)
-  }
-  let input
-  try {
-    input = JSON.parse(call.arguments)
-  } catch {
-    throw new Error('交接提交工具的参数不是有效 JSON')
-  }
-  if (!input || typeof input !== 'object' || typeof input.markdown !== 'string') {
-    throw new Error('交接提交工具缺少 markdown 参数')
-  }
-  return { markdown: input.markdown, selection }
+  return { markdown, selection }
 }

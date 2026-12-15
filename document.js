@@ -3,36 +3,9 @@ import { lstat, mkdir, open, readFile, rename, rmdir, unlink } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
-export const MAX_BYTES = 128 * 1024
 export function defaultBaseDir() {
   return join(tmpdir(), 'dsh-handoff-continue')
 }
-
-const REQUIRED_SECTIONS = [
-  '生成时间',
-  '任务目标',
-  '当前状态',
-  '下一步工作重点',
-  'Workspace',
-  'Monorepo',
-  '已确认的架构决策与约束',
-  '关键文件',
-  '验证结果',
-  '风险',
-  'Suggested skills',
-]
-
-const SECRET_PATTERNS = [
-  { label: '私钥', pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/ },
-  { label: 'API 密钥', pattern: /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{20,}\b/ },
-  { label: 'GitHub 令牌', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/ },
-  { label: 'AWS 访问密钥', pattern: /\bAKIA[0-9A-Z]{16}\b/ },
-  { label: 'Google API 密钥', pattern: /\bAIza[0-9A-Za-z_-]{30,}\b/ },
-  { label: 'Slack 令牌', pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
-  { label: 'Bearer 令牌', pattern: /\b(?:Authorization\s*[:=]\s*)?Bearer\s+[A-Za-z0-9._~+/-]{20,}/i },
-]
-
-const SECRET_ASSIGNMENT = /\b(?:api[_-]?key|secret(?:[_-]?key)?|passwd|token|access[_-]?token|refresh[_-]?token|auth[_-]?token)\b\s*[:=]\s*["']?([A-Za-z0-9_./+=-]{12,})/i
 
 export class HandoffContentError extends Error {
   constructor(message) {
@@ -49,32 +22,6 @@ export class HandoffContentError extends Error {
 export function validateHandoff(markdown) {
   if (typeof markdown !== 'string' || markdown.trim().length === 0) {
     throw new HandoffContentError('交接内容不能为空')
-  }
-  if (Buffer.byteLength(markdown, 'utf8') > MAX_BYTES) {
-    throw new HandoffContentError('交接内容超过 128 KiB 限制')
-  }
-  const lines = markdown.split(/\r?\n/)
-  if (!lines.some(line => line.trim() === '# Session Handoff')) {
-    throw new HandoffContentError('交接内容必须以 # Session Handoff 开头')
-  }
-  const sectionLines = lines.filter(line => /^(?:[-*+]|\d+\.|#{1,6})\s+/.test(line.trim()))
-  for (const section of REQUIRED_SECTIONS) {
-    if (!sectionLines.some(line => line.toLowerCase().includes(section.toLowerCase()))) {
-      throw new HandoffContentError(`交接内容缺少章节：${section}`)
-    }
-  }
-  for (const { label, pattern } of SECRET_PATTERNS) {
-    if (pattern.test(markdown)) {
-      throw new HandoffContentError(`交接内容疑似包含凭据或敏感信息（${label}）`)
-    }
-  }
-  for (const match of markdown.matchAll(new RegExp(SECRET_ASSIGNMENT.source, 'gi'))) {
-    const value = match[1]
-    if (/^(?:process\.env|os\.environ|getenv|env\.|secrets\.|{{)/i.test(value)) continue
-    if (/^(?:x+|\.+|\*+)$/i.test(value)) continue
-    if (/[A-Za-z]/.test(value) && /[0-9]/.test(value)) {
-      throw new HandoffContentError('交接内容疑似包含凭据或敏感信息（密钥赋值）')
-    }
   }
   return markdown
 }
@@ -156,11 +103,7 @@ export async function readDocument(path) {
   const info = await lstat(path)
   if (info.isSymbolicLink()) throw new HandoffContentError('交接文件不能是软链接')
   if (!info.isFile()) throw new HandoffContentError('交接路径不是普通文件')
-  if (info.size > MAX_BYTES) throw new HandoffContentError('交接内容超过 128 KiB 限制')
   const markdown = await readFile(path, 'utf8')
-  if (Buffer.byteLength(markdown, 'utf8') > MAX_BYTES) {
-    throw new HandoffContentError('交接内容超过 128 KiB 限制')
-  }
   return validateHandoff(markdown)
 }
 

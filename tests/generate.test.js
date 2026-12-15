@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HANDOFF_TEMPLATE, SUBMIT_TOOL, TURN_INSTRUCTION, buildInstruction, generateHandoff, selectionFor } from '../generate.js'
+import { TURN_INSTRUCTION, buildInstruction, generateHandoff, selectionFor } from '../generate.js'
 
 const SELECTION = { provider: 'provider-a', model: 'model-a', reasoningEffort: 'high' }
 const METADATA = {
@@ -11,20 +11,12 @@ const METADATA = {
   selection: SELECTION,
   generatedAt: '2026-12-15 16:00:00 (Asia/Shanghai)',
 }
-const MARKDOWN = '# Session Handoff\n- 任务目标：测试生成\n'
+const MARKDOWN = '# Session Handoff\n- Task goal: test generation\n'
 
 function chunksFor(extra = []) {
   return [
-    {
-      type: 'block-end',
-      index: 0,
-      block: {
-        type: 'tool-call',
-        id: 'call-1',
-        name: SUBMIT_TOOL,
-        arguments: JSON.stringify({ markdown: MARKDOWN }),
-      },
-    },
+    { type: 'text-delta', index: 0, text: MARKDOWN },
+    { type: 'block-end', index: 0, block: { type: 'text', text: MARKDOWN } },
     { type: 'finish', reason: { kind: 'stop' } },
     ...extra,
   ]
@@ -75,7 +67,7 @@ function generate(harness, options = {}) {
   })
 }
 
-test('生成请求保留当前对话、仅暴露提交工具，并返回提交的 Markdown', async () => {
+test('生成请求保留当前对话、不提供工具，并返回模型输出的 Markdown', async () => {
   const harness = makeHarness(chunksFor())
   const result = await generate(harness, { focus: '先检查客户端' })
 
@@ -87,40 +79,34 @@ test('生成请求保留当前对话、仅暴露提交工具，并返回提交�
   assert.equal(request.reasoningEffort, SELECTION.reasoningEffort)
   assert.equal(request.sessionId, 'source-session')
   assert.equal('toolHistory' in request, false)
-  assert.equal(request.tools.length, 1)
-  assert.equal(request.tools[0].name, SUBMIT_TOOL)
-  assert.equal(request.tools[0].parameters.required.includes('markdown'), true)
+  assert.equal('tools' in request, false)
   assert.equal(request.messages.length, 3)
   assert.equal(request.messages[0].role, 'system')
   assert.equal(request.messages[1].role, 'user')
   assert.equal(request.messages[2].role, 'user')
   assert.match(request.messages[2].content[0].text, /用户指定的下一会话重点：先检查客户端/)
-  assert.equal(request.messages[2].content[0].text.includes(HANDOFF_TEMPLATE), true)
 })
 
-test('未指定重点时指令仍包含最低模板与仓库核实要求', async () => {
+test('未指定重点时指令仍包含仓库核实要求', async () => {
   const harness = makeHarness(chunksFor())
   await generate(harness, { focus: '' })
   const instruction = harness.calls[0].messages.at(-1).content[0].text
   assert.match(instruction, /用户没有指定额外的下一会话重点/)
-  assert.equal(instruction.includes(HANDOFF_TEMPLATE), true)
   assert.match(instruction, /不要猜测交接文件保存位置/)
 })
 
-test('指令由独立 prompt 文件生成，并附加动态内容和提交要求', () => {
+test('指令由独立 prompt 文件生成，并附加动态内容和输出要求', () => {
   const instruction = buildInstruction(METADATA, '继续实现')
-  assert.doesNotMatch(instruction, /\[(?:插件核实的事实|用户指定的下一会话重点|交接文档模板|提交工具名)\]/)
-  assert.match(instruction, /在本请求中只调用一次工具 handoff_continue_submit/)
+  assert.doesNotMatch(instruction, /\[(?:插件核实的事实|用户指定的下一会话重点|交接文档模板|输出要求)\]/)
+  assert.match(instruction, /把完整 Markdown 直接作为回复文本输出/)
   assert.equal(instruction.startsWith('Write a handoff document summarising the current conversation'), true)
-  assert.equal(instruction.includes(HANDOFF_TEMPLATE), true)
 })
 
-test('提交工具的参数可以来自多个 tool-call-delta 和 block-end', async () => {
-  const args = JSON.stringify({ markdown: MARKDOWN })
+test('文字可以来自多个 text-delta，block-end 给出完整块', async () => {
   const chunks = [
-    { type: 'tool-call-delta', index: 0, id: 'call-1', name: SUBMIT_TOOL, argumentsDelta: args.slice(0, 12) },
-    { type: 'tool-call-delta', index: 0, argumentsDelta: args.slice(12) },
-    { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'call-1', name: SUBMIT_TOOL, arguments: args } },
+    { type: 'text-delta', index: 0, text: MARKDOWN.slice(0, 10) },
+    { type: 'text-delta', index: 0, text: MARKDOWN.slice(10) },
+    { type: 'block-end', index: 0, block: { type: 'text', text: MARKDOWN } },
     { type: 'finish', reason: { kind: 'stop' } },
   ]
   const harness = makeHarness(chunks)
@@ -128,71 +114,25 @@ test('提交工具的参数可以来自多个 tool-call-delta 和 block-end', as
   assert.deepEqual(result, { markdown: MARKDOWN, selection: SELECTION })
 })
 
-test('提交工具只调用一次且必须属于本次请求', async () => {
-  const noCall = makeHarness([{ type: 'finish', reason: { kind: 'stop' } }])
-  await assert.rejects(generate(noCall), /模型没有唯一调用交接提交工具/)
-
-  const twice = makeHarness([
-    {
-      type: 'block-end',
-      index: 0,
-      block: {
-        type: 'tool-call',
-        id: 'call-1',
-        name: SUBMIT_TOOL,
-        arguments: JSON.stringify({ markdown: MARKDOWN }),
-      },
-    },
-    {
-      type: 'block-end',
-      index: 1,
-      block: {
-        type: 'tool-call',
-        id: 'call-2',
-        name: SUBMIT_TOOL,
-        arguments: JSON.stringify({ markdown: MARKDOWN }),
-      },
-    },
+test('只有 text-delta 时按顺序拼接', async () => {
+  const harness = makeHarness([
+    { type: 'text-delta', index: 0, text: MARKDOWN.slice(0, 10) },
+    { type: 'text-delta', index: 0, text: MARKDOWN.slice(10) },
     { type: 'finish', reason: { kind: 'stop' } },
   ])
-  await assert.rejects(generate(twice), /模型没有唯一调用交接提交工具/)
-
-  const wrong = makeHarness([
-    {
-      type: 'block-end',
-      index: 0,
-      block: {
-        type: 'tool-call',
-        id: 'call-1',
-        name: 'read_file',
-        arguments: JSON.stringify({ markdown: MARKDOWN }),
-      },
-    },
-    { type: 'finish', reason: { kind: 'stop' } },
-  ])
-  await assert.rejects(generate(wrong), /模型调用了不允许的工具：read_file/)
+  const result = await generate(harness)
+  assert.deepEqual(result, { markdown: MARKDOWN, selection: SELECTION })
 })
 
-test('提交参数不是有效 JSON 或缺少 markdown 时拒绝', async () => {
-  const badJson = makeHarness([
-    {
-      type: 'block-end',
-      index: 0,
-      block: { type: 'tool-call', id: 'call-1', name: SUBMIT_TOOL, arguments: '{' },
-    },
-    { type: 'finish', reason: { kind: 'stop' } },
-  ])
-  await assert.rejects(generate(badJson), /参数不是有效 JSON/)
+test('模型没有输出任何文字时拒绝', async () => {
+  const empty = makeHarness([{ type: 'finish', reason: { kind: 'stop' } }])
+  await assert.rejects(generate(empty), /模型没有输出交接内容/)
 
-  const missing = makeHarness([
-    {
-      type: 'block-end',
-      index: 0,
-      block: { type: 'tool-call', id: 'call-1', name: SUBMIT_TOOL, arguments: '{}' },
-    },
+  const blank = makeHarness([
+    { type: 'text-delta', index: 0, text: ' \n' },
     { type: 'finish', reason: { kind: 'stop' } },
   ])
-  await assert.rejects(generate(missing), /缺少 markdown 参数/)
+  await assert.rejects(generate(blank), /模型没有输出交接内容/)
 })
 
 test('没有正常结束、达到上限、模型错误或中止时拒绝', async () => {
@@ -200,16 +140,7 @@ test('没有正常结束、达到上限、模型错误或中止时拒绝', async
   await assert.rejects(generate(noFinish), /交接生成没有正常结束/)
 
   const maxTokens = makeHarness([
-    {
-      type: 'block-end',
-      index: 0,
-      block: {
-        type: 'tool-call',
-        id: 'call-1',
-        name: SUBMIT_TOOL,
-        arguments: JSON.stringify({ markdown: MARKDOWN }),
-      },
-    },
+    { type: 'text-delta', index: 0, text: MARKDOWN },
     { type: 'finish', reason: { kind: 'max-tokens' } },
   ])
   await assert.rejects(generate(maxTokens), /达到输出上限/)

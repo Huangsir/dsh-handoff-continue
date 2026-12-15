@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Handoff and continue",
-    "description": "Run /handoff-continue [focus] to save a Markdown handoff and continue in a new session in the same workspace. The new session inherits the source title when set, directory, agent preset, and model, and receives the handoff as its first message. The tab that ran the command switches to it when possible; a different open chat is left alone. The source session is archived after the file is written, not deleted, and its chat history and attachments are not copied. User text queued in the source from the start of generation until archiving is forwarded after the handoff. Generation makes one model request; failures show their stage and are not retried. Restarts do not resume a handoff."
+    "description": "Run /handoff-continue [focus] to save a Markdown handoff and continue in a new session in the same workspace. The new session inherits the source title when set, directory, agent preset, and model, and receives the handoff as its first message. The tab that ran the command switches to it when possible; a different open chat is left alone. The source session is archived after the file is written, not deleted, and its chat history and attachments are not copied. User text queued in the source from the start of generation until archiving is forwarded after the handoff. Generation makes one model request; failures are not retried and are logged to the browser console. Restarts do not resume a handoff."
   }
 }
