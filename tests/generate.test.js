@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { TURN_INSTRUCTION, buildInstruction, generateHandoff, selectionFor } from '../generate.js'
+import { buildInstruction, generateHandoff, selectionFor } from '../generate.js'
 
 const SELECTION = { provider: 'provider-a', model: 'model-a', reasoningEffort: 'high' }
 const METADATA = {
@@ -202,5 +202,4 @@ test('指令列出由插件核实的会话事实', () => {
   assert.match(instruction, /Agent Preset：plan/)
   assert.match(instruction, /模型：model-a（provider-a）/)
   assert.match(instruction, /生成时间 \/ 时区：2026-12-15 16:00:00 \(Asia\/Shanghai\)/)
-  assert.equal(TURN_INSTRUCTION, '请先核实当前仓库状态，再继续执行。')
 })

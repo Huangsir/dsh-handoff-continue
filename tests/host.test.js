@@ -4,7 +4,6 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
-import { TURN_INSTRUCTION } from '../generate.js'
 import { defaultBaseDir } from '../document.js'
 
 const SOURCE_ID = 'session-source'
@@ -100,7 +99,7 @@ async function makeHarness(t, config = {}) {
   process.env.TMPDIR = tempDir
   const calls = []
   const created = []
-  const prompts = []
+  const turns = []
   const archived = []
   const modelSelections = []
   const titleRenames = []
@@ -117,6 +116,11 @@ async function makeHarness(t, config = {}) {
 
   function makeTargetAgent(id, request) {
     const history = []
+    const events = []
+    const nextStep = []
+    const preStep = new Set()
+    let activity = Promise.resolve()
+    let turn = 0
     const target = {
       id,
       status: 'idle',
@@ -128,7 +132,23 @@ async function makeHarness(t, config = {}) {
           agentPreset: request.agentPreset,
         },
         history,
+        events,
+        get seq() { return events.length },
+        snapshotEvents(from) { return events.slice(from) },
+        append(inputs) {
+          for (const [type, data, intent] of inputs) {
+            events.push({ type, data, ...intent })
+            if (type === 'user/message') history.push(data)
+          }
+        },
         deriveMessages() { return history.slice() },
+      },
+      ctx: {
+        on(event, listener) {
+          assert.equal(event, 'agent/pre-step')
+          preStep.add(listener)
+          return () => preStep.delete(listener)
+        },
       },
       model: {
         current() { return SELECTION },
@@ -137,7 +157,38 @@ async function makeHarness(t, config = {}) {
           calls.push('model')
         },
       },
-      inbox: { nextTurn: [], nextStep: [] },
+      inbox: {
+        nextStep,
+        splice(queue, start, deleteCount, messages) {
+          assert.equal(queue, 'next-step')
+          calls.push('prepare messages')
+          return nextStep.splice(start, deleteCount, ...messages)
+        },
+      },
+      steer(message) {
+        calls.push('start turn')
+        if (config.deliveryError) throw config.deliveryError
+        // The DSH loop takes every next-step message when it opens the first step.
+        nextStep.push(message)
+        target.status = 'running'
+        const currentTurn = ++turn
+        target.session.append([['turn/start', { turn: currentTurn }]])
+        const messages = nextStep.splice(0)
+        activity = (async () => {
+          const admit = () => ({ kind: 'enter', messages })
+          const listener = [...preStep][0]
+          const decision = listener === undefined ? admit() : await listener({
+            messages, turn: currentTurn, step: 1, signal: new AbortController().signal,
+          }, admit)
+          if (decision.messages.length > 0) {
+            history.push(...decision.messages)
+            turns.push({ sessionId: id, messages: history.slice() })
+          }
+          target.session.append([['turn/end', { turn: currentTurn, reason: { kind: 'completed' } }]])
+          target.status = 'idle'
+        })()
+      },
+      whenIdle() { return activity },
     }
     return target
   }
@@ -203,15 +254,6 @@ async function makeHarness(t, config = {}) {
         const target = makeTargetAgent(request.sessionId, request)
         agents.set(request.sessionId, target)
         return { sessionId: request.sessionId, ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }) }
-      },
-      async prompt(request, signal) {
-        calls.push('prompt')
-        if (config.promptError && (!config.failPromptAt || prompts.length === config.failPromptAt)) throw config.promptError
-        prompts.push({ ...request, signal })
-        const target = agents.get(request.sessionId)
-        if (!target) throw new Error(`unknown target session ${request.sessionId}`)
-        target.session.history.push({ role: 'user', content: request.content })
-        return { accepted: true }
       },
     },
     agents: {
@@ -285,7 +327,7 @@ async function makeHarness(t, config = {}) {
     state,
     calls,
     created,
-    prompts,
+    turns,
     archived,
     modelSelections,
     titleRenames,
@@ -339,10 +381,6 @@ async function makeHarness(t, config = {}) {
   return harness
 }
 
-async function waitForBackground(harness) {
-  await waitFor(() => harness.prompts.length > 0 || harness.archived.length > 0 || harness.calls.includes('llm'), 'background start')
-}
-
 test('注册 handoff-continue 命令和状态路由', async (t) => {
   const harness = await makeHarness(t)
   assert.equal(harness.command.name, 'handoff-continue')
@@ -372,7 +410,7 @@ test('正常交接按生成、归档、新建、配置标题和模型、投递�
   assert.equal(final.handoffId, handoffId)
   assert.equal(final.failedState, undefined)
 
-  assert.deepEqual(harness.calls, ['maintenance', 'llm', 'archive', 'create', 'title', 'model', 'prompt', 'prompt'])
+  assert.deepEqual(harness.calls, ['maintenance', 'llm', 'archive', 'create', 'title', 'model', 'prepare messages', 'start turn'])
   assert.equal(harness.state.archivedAtFileCount, 1)
   assert.deepEqual(harness.archived, [{ sessionId: SOURCE_ID, options: { stopActivity: true } }])
 
@@ -387,13 +425,17 @@ test('正常交接按生成、归档、新建、配置标题和模型、投递�
   assert.equal(harness.titleRenames[0].title, TITLE)
   assert.equal(harness.titleRenames[0].session.id, final.newSessionId)
 
-  assert.equal(harness.prompts.length, 2)
-  assert.equal(harness.prompts[0].sessionId, final.newSessionId)
-  assert.equal(harness.prompts[0].mode, 'queue')
-  assert.deepEqual(harness.prompts[0].content, [{ type: 'text', text: `${MARKDOWN}\n\n${TURN_INSTRUCTION}` }])
-  assert.ok(harness.prompts[0].requestId)
-  assert.deepEqual(harness.prompts[1].content, [{ type: 'text', text: '补充：注意旧日志' }])
-  assert.notEqual(harness.prompts[1].requestId, harness.prompts[0].requestId)
+  assert.equal(harness.turns.length, 1)
+  assert.equal(harness.turns[0].sessionId, final.newSessionId)
+  const [handoff, supplement] = harness.turns[0].messages
+  assert.deepEqual(handoff.content, [{ type: 'text', text: MARKDOWN }])
+  assert.deepEqual(supplement.content, [{ type: 'text', text: '补充：注意旧日志' }])
+  for (const message of [handoff, supplement]) {
+    assert.equal(message.role, 'user')
+    assert.deepEqual(message.source, { kind: 'user' })
+    assert.match(message.id, /^[0-9a-f-]{36}$/)
+  }
+  assert.notEqual(handoff.id, supplement.id)
 
   const target = harness.ctx.agents.get(final.newSessionId)
   assert.equal(target.session.history.length, 2, 'target only receives the handoff and its supplement')
@@ -444,7 +486,7 @@ test('同一源会话已有交接进行中时拒绝第二次执行', async (t) =
   assert.match(second.result.text, /正在进行/)
   deferred.release(chunksFor(MARKDOWN))
   await harness.waitForState(SOURCE_ID, value => value.state === 'COMPLETED', 'first handoff')
-  assert.equal(harness.prompts.length, 1)
+  assert.equal(harness.turns.length, 0)
   const latest = await harness.readState(SOURCE_ID)
   assert.equal(latest.body.value.handoffId, firstId)
 })
@@ -459,7 +501,7 @@ test('生成失败时不归档、不新建、保留失败阶段且不自动重�
   assert.equal(harness.calls.filter(call => call === 'llm').length, 1)
   assert.equal(harness.archived.length, 0)
   assert.equal(harness.created.length, 0)
-  assert.equal(harness.prompts.length, 0)
+  assert.equal(harness.turns.length, 0)
   assert.deepEqual(await harness.handoffFiles(), [])
   assert.equal(harness.inboxListeners.size, 0)
 })
@@ -484,7 +526,7 @@ test('归档失败后保留已生成文件、停在失败阶段、不创建目�
   assert.equal(failed.failedState, 'FILE_READY')
   assert.match(failed.error, /归档写入失败/)
   assert.equal(harness.created.length, 0)
-  assert.equal(harness.prompts.length, 0)
+  assert.equal(harness.turns.length, 0)
   assert.equal(harness.calls.filter(call => call === 'llm').length, 1)
   const files = await harness.handoffFiles()
   assert.equal(files.length, 1, 'failed handoffs leave the handwritten document for inspection')
@@ -502,31 +544,48 @@ test('归档后新建失败时保留文件和新阶段，不重试也不再次�
   assert.match(failed.error, /创建会话失败/)
   assert.equal(harness.archived.length, 1)
   assert.equal(harness.created.length, 1)
-  assert.equal(harness.prompts.length, 0)
+  assert.equal(harness.turns.length, 0)
   assert.equal(harness.calls.filter(call => call === 'llm').length, 1)
   assert.equal((await harness.handoffFiles()).length, 1)
 })
 
-test('新建或投递失败时保留新会话标识，供界面手动打开', async (t) => {
-  const harness = await makeHarness(t, { promptError: new Error('目标会话拒绝了首条消息'), failPromptAt: 0 })
+test('投递失败时保留新会话标识，供界面手动打开', async (t) => {
+  const harness = await makeHarness(t, { deliveryError: new Error('目标会话拒绝了消息') })
   harness.invoke('')
   const failed = await harness.waitForState(SOURCE_ID, value => value.state === 'FAILED', 'prompt failure')
   assert.equal(failed.failedState, 'NEW_SESSION_CREATED')
   assert.ok(failed.newSessionId)
-  assert.match(failed.error, /拒绝了首条消息/)
-  assert.equal(harness.prompts.length, 0)
+  assert.match(failed.error, /拒绝了消息/)
+  assert.equal(harness.turns.length, 0)
 })
 
-test('不覆盖标题为空的源会话，并保留交接消息投递', async (t) => {
+test('无补充消息时正文已写入会话，等用户再发消息才调用模型', async (t) => {
   const harness = await makeHarness(t, { title: null })
   harness.invoke('')
-  await harness.waitForState(SOURCE_ID, value => value.state === 'COMPLETED', 'untitled handoff')
+  const completed = await harness.waitForState(SOURCE_ID, value => value.state === 'COMPLETED', 'idle handoff')
+  const target = harness.ctx.agents.get(completed.newSessionId)
   assert.equal(harness.titleRenames.length, 0)
-  assert.equal(harness.prompts.length, 1)
+  assert.equal(target.status, 'idle')
+  assert.equal(harness.turns.length, 0)
+  assert.deepEqual(target.session.history.map(message => message.content), [[{ type: 'text', text: MARKDOWN }]])
+  assert.deepEqual(target.session.events.map(event => event.type), [
+    'turn/start', 'step/start', 'system/message', 'user/message', 'step/end', 'turn/end',
+  ])
+  assert.deepEqual(target.session.events[2].data.message.content, [])
+  assert.equal(target.session.events.at(-1).data.reason.kind, 'completed')
+
+  const followup = textMessage('followup', '请先看测试')
+  target.steer(followup)
+  await target.whenIdle()
+  assert.equal(harness.turns.length, 1)
+  assert.deepEqual(harness.turns[0].messages.map(message => message.content), [
+    [{ type: 'text', text: MARKDOWN }],
+    followup.content,
+  ])
   assert.equal(harness.calls.includes('title'), false)
 })
 
-test('按队列顺序快照并只转发用户文字，保留文本原样且按消息 ID 去重', async (t) => {
+test('按队列顺序收集用户文字、按消息 ID 去重，并原样交给目标会话首轮', async (t) => {
   const deferred = deferredStream()
   const harness = await makeHarness(t, {
     stream: () => deferred.stream(),
@@ -557,7 +616,9 @@ test('按队列顺序快照并只转发用户文字，保留文本原样且按�
 
   deferred.release(chunksFor(MARKDOWN))
   await harness.waitForState(SOURCE_ID, value => value.state === 'COMPLETED', 'supplement forwarding')
-  assert.deepEqual(harness.prompts.slice(1).map(prompt => prompt.content), [
+  assert.equal(harness.turns.length, 1)
+  assert.deepEqual(harness.turns[0].messages.map(message => message.content), [
+    [{ type: 'text', text: MARKDOWN }],
     [{ type: 'text', text: '下一步先修这里' }],
     [{ type: 'text', text: '排队：检查日志' }],
     [{ type: 'text', text: '  新消息里的正文  ' }],

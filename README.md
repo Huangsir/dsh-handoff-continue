@@ -23,7 +23,7 @@ dsh plugin --profile web add /absolute/path/to/handoff-continue
 需要固定版本时，在 GitHub 地址后加标签：
 
 ```sh
-dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.2
+dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.4
 ```
 
 安装后重启对应的 DSH profile。插件不打包 `@deepseek-ai/*`，运行时使用 DSH 提供的服务。
@@ -47,9 +47,9 @@ dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.2
 3. 把文档写入临时目录：`<os.tmpdir()>/dsh-handoff-continue/<handoffId>/HANDOFF.md`。
 4. 归档当前会话，并停止它的活动。归档不会删除历史。
 5. 在同一 Workspace 或目录创建新会话，沿用 Agent Preset、模型和推理强度；当前会话有标题时，新会话使用相同标题。新会话不会继承当前会话的聊天记录。
-6. 把交接文档和“请先核实当前仓库状态，再继续执行。”作为新会话的第一条用户消息，随后按顺序转发补充消息。
+6. 把交接文档原样写为新会话的第一条用户消息。有补充消息时，每条按原顺序单独显示，和正文一起交给 Agent 自动处理。没有补充消息时，新会话保留在侧栏，Agent 等你发送下一条消息才开始处理。
 
-只要新会话接受了第一条交接消息和收集到的补充消息，交接就算完成；插件不会等待新会话的模型回复、工具调用或审批。
+交接在正文写入聊天记录或整批消息交给 Agent 后完成。模型回复、工具调用和审批在新会话中继续进行。
 
 ## 补充消息
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { formatGeneratedAt, generateHandoff, selectionFor, TURN_INSTRUCTION } from './generate.js'
+import { formatGeneratedAt, generateHandoff, selectionFor } from './generate.js'
 import { removeDocument, saveDocument } from './document.js'
 
 export const name = 'handoff-continue'
@@ -154,6 +154,43 @@ export function apply(ctx) {
     transaction.state = 'FILE_READY'
   }
 
+  async function recordHandoff(target, handoff) {
+    const { session } = target
+    const startSeq = session.seq
+    let recordedTurn
+    const stop = target.ctx.on('agent/pre-step', ({ messages, turn, step, signal }, next) => {
+      if (!messages.some(message => message.id === handoff.id)) return next()
+      signal.throwIfAborted()
+      lifetime.signal.throwIfAborted()
+
+      // A completed turn keeps the session in the sidebar. As with imported history,
+      // the first real request replaces this empty system prompt before using the handoff.
+      const position = { turn, step }
+      session.append([
+        ['step/start', position],
+        ['system/message', {
+          ...position,
+          message: { id: randomUUID(), role: 'system', source: { kind: 'system-prompt' }, content: [] },
+        }, { surfaceOp: 'append' }],
+        ['user/message', handoff, { surfaceOp: 'append' }],
+        ['step/end', position],
+      ])
+      recordedTurn = turn
+      return { kind: 'enter', messages: [] }
+    }, { prepend: true })
+
+    try {
+      target.steer(handoff)
+      await target.whenIdle()
+      if (!session.snapshotEvents(startSeq).some(event => event.type === 'turn/end'
+        && event.data.turn === recordedTurn && event.data.reason.kind === 'completed')) {
+        throw new Error('目标会话未能保存交接正文')
+      }
+    } finally {
+      stop()
+    }
+  }
+
   async function deliver(transaction) {
     const metadata = transaction.metadata
     const newSessionId = `session-${randomUUID()}`
@@ -177,26 +214,25 @@ export function apply(ctx) {
     target.model.select(transaction.selection)
 
     lifetime.signal.throwIfAborted()
-    await ctx.sessionController.prompt({
-      requestId: randomUUID(),
-      sessionId: created.sessionId,
-      mode: 'queue',
-      content: [{
-        type: 'text',
-        text: `${transaction.document.markdown}\n\n${TURN_INSTRUCTION}`,
-      }],
-    }, lifetime.signal)
-    transaction.state = 'NEW_SESSION_INITIALIZED'
-
-    for (const supplement of transaction.captured) {
-      lifetime.signal.throwIfAborted()
-      await ctx.sessionController.prompt({
-        requestId: randomUUID(),
-        sessionId: created.sessionId,
-        mode: 'queue',
-        content: supplement.content,
-      }, lifetime.signal)
+    const contents = [
+      [{ type: 'text', text: transaction.document.markdown }],
+      ...transaction.captured.map(supplement => supplement.content),
+    ]
+    const messages = contents.map(content => ({
+      id: randomUUID(),
+      role: 'user',
+      source: { kind: 'user' },
+      content,
+    }))
+    if (messages.length === 1) {
+      await recordHandoff(target, messages[0])
+    } else {
+      // DSH takes all next-step messages together when the last submission wakes the Agent.
+      const lastMessage = messages.pop()
+      target.inbox.splice('next-step', Infinity, 0, messages)
+      target.steer(lastMessage)
     }
+    transaction.state = 'NEW_SESSION_INITIALIZED'
   }
 
   async function finish(agent, transaction, generation) {

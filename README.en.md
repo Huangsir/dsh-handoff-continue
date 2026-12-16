@@ -23,7 +23,7 @@ dsh plugin --profile web add /absolute/path/to/handoff-continue
 To pin a version, append a tag to the GitHub address:
 
 ```sh
-dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.2
+dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.4
 ```
 
 Restart the DSH profile after installing. The plugin does not bundle `@deepseek-ai/*`; it uses the services DSH provides at runtime.
@@ -47,9 +47,9 @@ If the source session is running or already has a maintenance task, the command 
 3. Writes the document to the temporary directory: `<os.tmpdir()>/dsh-handoff-continue/<handoffId>/HANDOFF.md`.
 4. Archives the current session and stops its activity. Archiving does not delete history.
 5. Creates a new session in the same Workspace or directory, keeping the Agent Preset, model and reasoning effort; if the current session has a title, the new session gets the same title. The new session does not inherit the current session's chat history.
-6. Sends the handoff document plus "请先核实当前仓库状态，再继续执行。" as the new session's first user message, then forwards follow-up messages in order.
+6. Records the handoff document verbatim as the new session's first user message. If there are follow-up messages, each appears separately in its original order and the Agent starts processing them together with the handoff. With no follow-ups, the session stays in the sidebar and the Agent waits for your next message.
 
-The handoff is complete once the new session has accepted the first handoff message and the collected follow-up messages; the plugin does not wait for the new session's model reply, tool calls or approvals.
+The handoff completes once the document is in the chat history or the Agent has accepted the full set of messages. Model replies, tool calls and approvals proceed in the new session.
 
 ## Follow-up messages
 

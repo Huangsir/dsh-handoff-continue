@@ -1,7 +1,5 @@
 import { readFileSync } from 'node:fs'
 
-export const TURN_INSTRUCTION = '请先核实当前仓库状态，再继续执行。'
-
 const HANDOFF_PROMPT = readFileSync(new URL('./HANDOFF_PROMPT.md', import.meta.url), 'utf8').trimEnd()
 
 export function formatGeneratedAt(now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') {
