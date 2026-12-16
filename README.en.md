@@ -23,7 +23,7 @@ dsh plugin --profile web add /absolute/path/to/handoff-continue
 To pin a version, append a tag to the GitHub address:
 
 ```sh
-dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.4
+dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.5
 ```
 
 Restart the DSH profile after installing. The plugin does not bundle `@deepseek-ai/*`; it uses the services DSH provides at runtime.
@@ -36,7 +36,7 @@ In a session, type:
 /handoff-continue [focus of the next session]
 ```
 
-The focus argument is optional. The handoff is generated in the background with no progress popup. When it finishes, the new session opens automatically if the page is still on the current session or the main view is empty. If you have switched to another chat, the page does not switch.
+The focus argument is optional. While the handoff file is being generated in the background, the icon at the start of the handoff command result spins in the source session. When the handoff finishes, the new session opens automatically if the page is still on the current session or the main view is empty. If you have switched to another chat, the page does not switch.
 
 If the source session is running or already has a maintenance task, the command refuses to start, like `/compact`. Only one handoff can run per session at a time.
 

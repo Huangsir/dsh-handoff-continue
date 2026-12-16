@@ -23,7 +23,7 @@ dsh plugin --profile web add /absolute/path/to/handoff-continue
 需要固定版本时，在 GitHub 地址后加标签：
 
 ```sh
-dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.4
+dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.5
 ```
 
 安装后重启对应的 DSH profile。插件不打包 `@deepseek-ai/*`，运行时使用 DSH 提供的服务。
@@ -36,7 +36,7 @@ dsh plugin --profile web add github:Huangsir/dsh-handoff-continue#v0.1.4
 /handoff-continue [下一会话重点]
 ```
 
-重点参数可选。交接在后台生成，不显示进度弹窗；完成后，如果页面仍停留在当前会话或主视图为空，会自动打开新会话。如果你已经切到其他聊天，页面不会自动切换。
+重点参数可选。后台生成交接文件时，源会话的「已开始交接」行首图标会旋转。交接完成后，如果页面仍停留在当前会话或主视图为空，会自动打开新会话。如果你已经切到其他聊天，页面不会自动切换。
 
 源会话正在执行或已有维护任务时，命令会像 `/compact` 一样拒绝开始。同一会话同时只能进行一次交接。
 

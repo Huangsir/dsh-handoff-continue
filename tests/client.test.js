@@ -20,6 +20,19 @@ if (previousWindow === undefined) {
 const SOURCE = 'session-a'
 const TARGET = 'session-b'
 const OTHER = 'session-c'
+const STARTED = '已开始交接：4e68276d-e323-4bd2-b577-8be314bfc52a'
+
+const react = {
+  createElement(type, props, ...children) {
+    return { type, props, children }
+  },
+  useState(initial) {
+    return [initial, () => {}]
+  },
+  useSyncExternalStore(_subscribe, getSnapshot) {
+    return getSnapshot()
+  },
+}
 
 function jsonResponse(body, status = 200) {
   return {
@@ -67,6 +80,7 @@ function createHarness(t, options = {}) {
   const events = new Map()
   const effectCleanups = []
   const eventDisposers = []
+  const slotEntries = new Map()
 
   const previousFetch = globalThis.fetch
   const previousError = console.error
@@ -107,7 +121,19 @@ function createHarness(t, options = {}) {
     },
   }
 
-  const services = { sessions, uiWorkspace }
+  const slots = {
+    inject(_name, register) {
+      const stop = register()
+      effectCleanups.push(stop)
+      return stop
+    },
+    register(options, component) {
+      slotEntries.set(options.name, { options, component })
+      return () => slotEntries.delete(options.name)
+    },
+  }
+
+  const services = { sessions, uiWorkspace, slots }
   const ctx = {
     ...services,
     get(name) {
@@ -132,7 +158,10 @@ function createHarness(t, options = {}) {
     },
   }
 
-  const api = definition.factory()
+  const api = definition.factory(name => {
+    assert.equal(name, 'react')
+    return react
+  })
   api.apply(ctx)
 
   let unloaded = false
@@ -152,8 +181,18 @@ function createHarness(t, options = {}) {
     fetchCalls,
     openCalls,
     errors,
+    slotEntries,
     setMainView,
-    dispatchCommand(name = 'handoff-continue', result = { kind: 'success', text: '已开始交接' }, sessionId = SOURCE) {
+    renderCommand(sessionId = SOURCE, text = STARTED, kind = 'success') {
+      const { component } = slotEntries.get('conversation.chat.commandview')
+      const row = component({
+        sessionId,
+        node: { name: 'handoff-continue', outcome: { kind, text } },
+        t: key => key,
+      })
+      return row.type(row.props)
+    },
+    dispatchCommand(name = 'handoff-continue', result = { kind: 'success', text: STARTED }, sessionId = SOURCE) {
       for (const listener of [...(events.get('command/executed') ?? [])]) {
         listener(sessionId, name, result)
       }
@@ -162,11 +201,24 @@ function createHarness(t, options = {}) {
   }
 }
 
-test('client 只注入 sessions 和 uiWorkspace，不注册浮层', t => {
+function leadingIcon(rendered) {
+  const [, row] = rendered.children
+  const [leading] = row.children
+  return leading.children[0]
+}
+
+function isSpinning(rendered) {
+  return leadingIcon(rendered).props.className === 'handoff-continue-spinner'
+}
+
+test('client 只在 handoff-continue 的正文命令结果位置注册', t => {
   const harness = createHarness(t)
 
   assert.equal(definition.id, 'handoff-continue')
-  assert.deepEqual(harness.api.inject, ['sessions', 'uiWorkspace'])
+  assert.deepEqual(harness.api.inject, ['sessions', 'uiWorkspace', 'slots'])
+  assert.deepEqual([...harness.slotEntries.values()].map(entry => entry.options), [{
+    name: 'conversation.chat.commandview', key: 'handoff-continue', locale: 'chat',
+  }])
 })
 
 test('只有本命令的成功结果会启动状态查询', async t => {
@@ -188,6 +240,46 @@ test('只有本命令的成功结果会启动状态查询', async t => {
   assert.equal(harness.fetchCalls[0].init.method, 'GET')
   assert.equal(harness.fetchCalls[0].init.credentials, 'same-origin')
   assert.equal(harness.fetchCalls[0].init.cache, 'no-store')
+})
+
+test('生成图标立即显示在本次源会话的结果行，保留原文和编号', t => {
+  const harness = createHarness(t)
+  const previous = '已开始交接：85cccfa7-cba2-4c10-9566-1658de12da9f'
+
+  assert.equal(isSpinning(harness.renderCommand()), false)
+  harness.dispatchCommand()
+  const running = harness.renderCommand()
+  const [, row] = running.children
+  const [, title, separator, summary] = row.children
+  assert.equal(isSpinning(running), true)
+  assert.equal(leadingIcon(running).children[0].length, 8)
+  assert.equal(title.children[0], 'handoff-continue')
+  assert.equal(separator.props['aria-hidden'], true)
+  assert.equal(summary.children[0], STARTED)
+
+  harness.setMainView(OTHER)
+  assert.equal(isSpinning(harness.renderCommand(OTHER)), false)
+  harness.setMainView(SOURCE)
+  assert.equal(isSpinning(harness.renderCommand()), true)
+  assert.equal(isSpinning(harness.renderCommand(SOURCE, previous)), false)
+  assert.equal(isSpinning(harness.renderCommand(SOURCE, STARTED, 'error')), false)
+})
+
+test('文件写好后恢复终端图标，继续查询直到打开新会话', async t => {
+  const responses = ['GENERATING', 'FILE_READY', 'COMPLETED']
+  const harness = createHarness(t, {
+    fetch: call => hostState(responses[call.index], { newSessionId: TARGET }),
+  })
+
+  harness.dispatchCommand()
+  assert.equal(isSpinning(harness.renderCommand()), true)
+  await waitFor(() => !isSpinning(harness.renderCommand()), '恢复终端图标')
+  assert.equal(leadingIcon(harness.renderCommand()).props['data-icon'], 'dsw-icon-api-outline-regular')
+  assert.equal(harness.fetchCalls.length, 2)
+  assert.equal(harness.openCalls.length, 0)
+  await waitFor(() => harness.openCalls.length === 1, '自动打开新会话')
+  assert.deepEqual(harness.openCalls, [TARGET])
+  assert.equal(harness.fetchCalls.length, 3)
 })
 
 test('完成后自动打开新会话并停止轮询', async t => {
@@ -261,6 +353,7 @@ test('失败时记录错误并停止轮询', async t => {
 
   harness.dispatchCommand()
   await waitFor(() => harness.errors.length === 1, '失败日志')
+  assert.equal(isSpinning(harness.renderCommand()), false)
   await delay(500)
   assert.equal(harness.fetchCalls.length, 1)
   assert.equal(harness.openCalls.length, 0)
@@ -277,6 +370,7 @@ test('状态查询网络失败后记录错误并停止', async t => {
 
   harness.dispatchCommand()
   await waitFor(() => harness.errors.length === 1, '网络错误日志')
+  assert.equal(isSpinning(harness.renderCommand()), false)
   await delay(500)
   assert.equal(harness.fetchCalls.length, 1)
   assert.equal(harness.openCalls.length, 0)
@@ -312,8 +406,10 @@ test('卸载时中止状态查询', async t => {
   await waitFor(() => harness.fetchCalls.length === 1, '首次状态查询')
   assert.ok(signal)
   assert.equal(signal.aborted, false)
+  assert.equal(isSpinning(harness.renderCommand()), true)
   harness.unload()
   assert.equal(signal.aborted, true)
+  assert.equal(harness.slotEntries.size, 0)
 
   harness.dispatchCommand()
   await delay(50)

@@ -1,6 +1,6 @@
 {
   "name": "handoff-continue",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Continue a DeepSeek Harness task in a fresh session using a Markdown handoff.",
   "type": "module",
   "engines": { "dsh": "^0.3.0-rc.2" },
@@ -21,6 +21,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-ui-commands",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-layout",
